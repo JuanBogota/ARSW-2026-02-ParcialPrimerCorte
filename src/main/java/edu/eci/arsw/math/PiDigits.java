@@ -1,5 +1,10 @@
 package edu.eci.arsw.math;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+
 ///  <summary>
 ///  An implementation of the Bailey-Borwein-Plouffe formula for calculating hexadecimal
 ///  digits of pi.
@@ -12,6 +17,9 @@ public class PiDigits {
     static final int DIGITS_PER_SUM = 8;
     private static int DigitsPerSum = DIGITS_PER_SUM;
     private static double Epsilon = 1e-17;
+
+    /** Cada cuanto se detienen los hilos para reportar su progreso. */
+    public static final long PAUSE_INTERVAL_MILLIS = 5000;
 
     
     /**
@@ -51,14 +59,23 @@ public class PiDigits {
 
     /**
      * Returns a range of hexadecimal digits of pi, repartiendo el trabajo
-     * entre N hilos. Espera (join) a que todos terminen y combina sus
-     * resultados en orden.
+     * entre N hilos. Cada 5 segundos los hilos se detienen, se imprime cuantos
+     * digitos ha procesado cada uno y se espera a que el usuario presione
+     * Enter para continuar. Al final espera (join) a que todos terminen y
+     * combina sus resultados en orden.
      * @param start The starting location of the range.
      * @param count The number of digits to return
      * @param threads Numero de hilos (N) entre los que se paraleliza.
      * @return An array containing the hexadecimal digits.
      */
     public static byte[] getDigits(int start, int count, int threads) {
+        return getDigits(start, count, threads, PAUSE_INTERVAL_MILLIS, System.in);
+    }
+
+    /**
+     * Version parametrizable (intervalo de pausa y entrada) para pruebas.
+     */
+    static byte[] getDigits(int start, int count, int threads, long pauseIntervalMillis, InputStream input) {
         if (start < 0 || count < 0) {
             throw new RuntimeException("Invalid Interval");
         }
@@ -66,23 +83,92 @@ public class PiDigits {
             throw new IllegalArgumentException("El numero de hilos debe ser mayor que cero");
         }
 
-        CalculateThread[] workers = createWorkers(start, count, threads);
+        PauseControl control = new PauseControl();
+        CalculateThread[] workers = createWorkers(start, count, threads, control);
         for (CalculateThread worker : workers) {
             worker.start();
         }
+
+        BufferedReader reader = new BufferedReader(new InputStreamReader(input));
+        try {
+            while (!waitAll(workers, pauseIntervalMillis)) {
+                control.pause();
+                control.awaitStopped(workers.length);
+                if (allFinished(workers)) {
+                    control.resume();
+                    break;
+                }
+                printProgress(workers, count);
+                System.out.println("Presione ENTER para continuar...");
+                readLine(reader);
+                control.resume();
+            }
+        } catch (InterruptedException e) {
+            for (CalculateThread worker : workers) {
+                worker.interrupt();
+            }
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Calculo interrumpido", e);
+        }
+
         joinAll(workers);
         return combine(workers, count);
     }
 
     /**
+     * Espera a que todos los hilos terminen, como maximo {@code millis} ms.
+     * @return true si todos terminaron.
+     */
+    static boolean waitAll(CalculateThread[] workers, long millis) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + millis;
+        for (CalculateThread worker : workers) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                break;
+            }
+            worker.join(remaining);
+        }
+        return allFinished(workers);
+    }
+
+    private static boolean allFinished(CalculateThread[] workers) {
+        for (CalculateThread worker : workers) {
+            if (worker.isAlive()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void printProgress(CalculateThread[] workers, int count) {
+        int total = 0;
+        System.out.println("---- Hilos en pausa ----");
+        for (CalculateThread worker : workers) {
+            total += worker.getProcessed();
+            System.out.println("Hilo " + worker.getIndex() + ": " + worker.getProcessed()
+                    + " de " + worker.getAssigned() + " digitos procesados");
+        }
+        System.out.printf("Total: %d de %d digitos (%.2f%%)%n", total, count,
+                count == 0 ? 100.0 : 100.0 * total / count);
+    }
+
+    private static void readLine(BufferedReader reader) {
+        try {
+            reader.readLine(); // si la entrada se cerro (EOF) simplemente se continua
+        } catch (IOException e) {
+            throw new RuntimeException("Error leyendo la entrada estandar", e);
+        }
+    }
+
+    /**
      * Crea los hilos. Nunca se crean mas hilos que bloques de digitos.
      */
-    static CalculateThread[] createWorkers(int start, int count, int threads) {
+    static CalculateThread[] createWorkers(int start, int count, int threads, PauseControl control) {
         int blocks = (count + DigitsPerSum - 1) / DigitsPerSum;
         int activeThreads = Math.max(1, Math.min(threads, blocks));
         CalculateThread[] workers = new CalculateThread[activeThreads];
         for (int t = 0; t < activeThreads; t++) {
-            workers[t] = new CalculateThread(start, count, t, activeThreads);
+            workers[t] = new CalculateThread(start, count, t, activeThreads, control);
         }
         return workers;
     }

@@ -10,6 +10,9 @@ package edu.eci.arsw.math;
  * digito crece con su posicion, este reparto balancea la carga mucho mejor
  * que asignar a cada hilo un segmento contiguo.
  *
+ * Entre bloque y bloque el hilo pasa por {@link PauseControl#checkpoint()},
+ * donde se detiene si el coordinador solicito una pausa.
+ *
  * Cada hilo escribe solo en su propio arreglo de resultados, por lo que no
  * comparte estado mutable con los demas hilos (no hay condiciones de carrera
  * sobre los digitos).
@@ -23,20 +26,25 @@ public class CalculateThread extends Thread {
     private final int index;
     private final int totalThreads;
     private final byte[] digits;
+    private final PauseControl control;
+    /** Un solo escritor (este hilo) y lectores externos: basta con volatile. */
+    private volatile int processed = 0;
 
     /**
      * @param start        posicion del primer digito del rango total.
      * @param count        cantidad total de digitos del rango.
      * @param index        indice de este hilo (0..totalThreads-1).
      * @param totalThreads numero total de hilos.
+     * @param control      monitor de pausa compartido por todos los hilos.
      */
-    public CalculateThread(int start, int count, int index, int totalThreads) {
+    public CalculateThread(int start, int count, int index, int totalThreads, PauseControl control) {
         super("CalculateThread-" + index);
         this.start = start;
         this.count = count;
         this.index = index;
         this.totalThreads = totalThreads;
         this.digits = new byte[digitsAssigned(count, index, totalThreads)];
+        this.control = control;
     }
 
     @Override
@@ -44,12 +52,20 @@ public class CalculateThread extends Thread {
         int blockSize = PiDigits.DIGITS_PER_SUM;
         int blocks = (count + blockSize - 1) / blockSize;
         int pos = 0;
-        for (int b = index; b < blocks; b += totalThreads) {
-            int offset = b * blockSize;
-            int size = Math.min(blockSize, count - offset);
-            byte[] block = PiDigits.getDigits(start + offset, size);
-            System.arraycopy(block, 0, digits, pos, size);
-            pos += size;
+        try {
+            for (int b = index; b < blocks; b += totalThreads) {
+                control.checkpoint();
+                int offset = b * blockSize;
+                int size = Math.min(blockSize, count - offset);
+                byte[] block = PiDigits.getDigits(start + offset, size);
+                System.arraycopy(block, 0, digits, pos, size);
+                pos += size;
+                processed = pos;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            control.threadFinished();
         }
     }
 
@@ -64,6 +80,16 @@ public class CalculateThread extends Thread {
             total += Math.min(blockSize, count - b * blockSize);
         }
         return total;
+    }
+
+    /** Digitos que este hilo ya calculo. */
+    public int getProcessed() {
+        return processed;
+    }
+
+    /** Digitos que le corresponden en total a este hilo. */
+    public int getAssigned() {
+        return digits.length;
     }
 
     public int getIndex() {
