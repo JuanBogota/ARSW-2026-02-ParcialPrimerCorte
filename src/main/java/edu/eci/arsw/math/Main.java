@@ -5,8 +5,6 @@
  */
 package edu.eci.arsw.math;
 
-import java.util.Arrays;
-
 /**
  *
  * @author hcadavid
@@ -14,12 +12,18 @@ import java.util.Arrays;
 public class Main {
 
     public static void main(String a[]) {
-        System.out.println(bytesToHex(PiDigits.getDigits(0, 10)));
-        //System.out.println(bytesToHex(PiDigits.getDigits(1, 100)));
-        //System.out.println(bytesToHex(PiDigits.getDigits(1, 1000000)));
+        int threads = a.length > 0 ? Integer.parseInt(a[0]) : Runtime.getRuntime().availableProcessors();
+        int count = a.length > 1 ? Integer.parseInt(a[1]) : 1000000;
 
-        CalculateThread t1 = new CalculateThread();
-        t1.run();
+        System.out.println(bytesToHex(PiDigits.getDigits(0, 10, threads)));
+
+        long ini = System.currentTimeMillis();
+        byte[] digits = PiDigits.getDigits(0, count, threads);
+        long fin = System.currentTimeMillis();
+
+        String hex = bytesToHex(digits);
+        System.out.println("Primeros digitos: " + hex.substring(0, Math.min(50, hex.length())));
+        System.out.println(count + " digitos calculados con " + threads + " hilos en " + (fin - ini) + " ms");
     }
 
     private final static char[] hexArray = "0123456789ABCDEF".toCharArray();

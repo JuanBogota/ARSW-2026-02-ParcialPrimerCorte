@@ -13,12 +13,12 @@ public class PiDigits {
 
     
     /**
-     * Returns a range of hexadecimal digits of pi.
+     * Returns a range of hexadecimal digits of pi (secuencial, un solo hilo).
      * @param start The starting location of the range.
      * @param count The number of digits to return
      * @return An array containing the hexadecimal digits.
      */
-    public static byte[] getDigits(int start, int count, int threads) {
+    public static byte[] getDigits(int start, int count) {
         if (start < 0) {
             throw new RuntimeException("Invalid Interval");
         }
@@ -44,6 +44,74 @@ public class PiDigits {
             digits[i] = (byte) sum;
         }
 
+        return digits;
+    }
+
+    /**
+     * Returns a range of hexadecimal digits of pi, repartiendo el trabajo
+     * entre N hilos. Espera (join) a que todos terminen y combina sus
+     * resultados en orden.
+     * @param start The starting location of the range.
+     * @param count The number of digits to return
+     * @param threads Numero de hilos (N) entre los que se paraleliza.
+     * @return An array containing the hexadecimal digits.
+     */
+    public static byte[] getDigits(int start, int count, int threads) {
+        if (start < 0 || count < 0) {
+            throw new RuntimeException("Invalid Interval");
+        }
+        if (threads <= 0) {
+            throw new IllegalArgumentException("El numero de hilos debe ser mayor que cero");
+        }
+
+        CalculateThread[] workers = createWorkers(start, count, threads);
+        for (CalculateThread worker : workers) {
+            worker.start();
+        }
+        joinAll(workers);
+        return combine(workers, count);
+    }
+
+    /**
+     * Divide el rango en segmentos contiguos. El tamano de cada segmento es
+     * multiplo de DigitsPerSum para que cada hilo evalue la serie BBP en las
+     * mismas posiciones que la version secuencial (mismos digitos exactos).
+     */
+    static CalculateThread[] createWorkers(int start, int count, int threads) {
+        int blocks = (count + DigitsPerSum - 1) / DigitsPerSum;
+        int activeThreads = Math.max(1, Math.min(threads, blocks));
+        CalculateThread[] workers = new CalculateThread[activeThreads];
+
+        int baseBlocks = blocks / activeThreads;
+        int extraBlocks = blocks % activeThreads;
+        int offset = 0;
+        for (int t = 0; t < activeThreads; t++) {
+            int myBlocks = baseBlocks + (t < extraBlocks ? 1 : 0);
+            int myCount = Math.min(myBlocks * DigitsPerSum, count - offset);
+            workers[t] = new CalculateThread(start + offset, myCount);
+            offset += myCount;
+        }
+        return workers;
+    }
+
+    static void joinAll(CalculateThread[] workers) {
+        for (CalculateThread worker : workers) {
+            try {
+                worker.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("Calculo interrumpido", e);
+            }
+        }
+    }
+
+    static byte[] combine(CalculateThread[] workers, int count) {
+        byte[] digits = new byte[count];
+        int offset = 0;
+        for (CalculateThread worker : workers) {
+            System.arraycopy(worker.getDigits(), 0, digits, offset, worker.getCount());
+            offset += worker.getCount();
+        }
         return digits;
     }
 
