@@ -8,7 +8,9 @@ package edu.eci.arsw.math;
 ///  </summary>
 public class PiDigits {
 
-    private static int DigitsPerSum = 8;
+    /** Digitos que produce cada evaluacion de la serie BBP. */
+    static final int DIGITS_PER_SUM = 8;
+    private static int DigitsPerSum = DIGITS_PER_SUM;
     private static double Epsilon = 1e-17;
 
     
@@ -73,23 +75,14 @@ public class PiDigits {
     }
 
     /**
-     * Divide el rango en segmentos contiguos. El tamano de cada segmento es
-     * multiplo de DigitsPerSum para que cada hilo evalue la serie BBP en las
-     * mismas posiciones que la version secuencial (mismos digitos exactos).
+     * Crea los hilos. Nunca se crean mas hilos que bloques de digitos.
      */
     static CalculateThread[] createWorkers(int start, int count, int threads) {
         int blocks = (count + DigitsPerSum - 1) / DigitsPerSum;
         int activeThreads = Math.max(1, Math.min(threads, blocks));
         CalculateThread[] workers = new CalculateThread[activeThreads];
-
-        int baseBlocks = blocks / activeThreads;
-        int extraBlocks = blocks % activeThreads;
-        int offset = 0;
         for (int t = 0; t < activeThreads; t++) {
-            int myBlocks = baseBlocks + (t < extraBlocks ? 1 : 0);
-            int myCount = Math.min(myBlocks * DigitsPerSum, count - offset);
-            workers[t] = new CalculateThread(start + offset, myCount);
-            offset += myCount;
+            workers[t] = new CalculateThread(start, count, t, activeThreads);
         }
         return workers;
     }
@@ -105,12 +98,21 @@ public class PiDigits {
         }
     }
 
+    /**
+     * Reconstruye el arreglo final: el bloque b esta en el hilo b % N, en la
+     * posicion (b / N) de su lista de bloques.
+     */
     static byte[] combine(CalculateThread[] workers, int count) {
         byte[] digits = new byte[count];
-        int offset = 0;
-        for (CalculateThread worker : workers) {
-            System.arraycopy(worker.getDigits(), 0, digits, offset, worker.getCount());
-            offset += worker.getCount();
+        int n = workers.length;
+        int[] pos = new int[n];
+        int blocks = (count + DigitsPerSum - 1) / DigitsPerSum;
+        for (int blk = 0; blk < blocks; blk++) {
+            int t = blk % n;
+            int offset = blk * DigitsPerSum;
+            int size = Math.min(DigitsPerSum, count - offset);
+            System.arraycopy(workers[t].getDigits(), pos[t], digits, offset, size);
+            pos[t] += size;
         }
         return digits;
     }
